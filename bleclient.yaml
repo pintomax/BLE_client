@@ -1,0 +1,319 @@
+################################
+# BLE client
+#
+# Connect to a BLE device
+#
+# Read & write data
+#
+# for known service UUIDs and characteristics UUID
+#
+# Apply read data transformation as per documentation
+#
+# BLE device is
+#
+# TexasInstruments SensorTag CC2650
+#
+#
+# Massimiliano Pinto 2024
+#
+# massimiliano.pinto@gmail.com
+#
+#
+# build & run
+#
+# esphome run $file.yaml
+#
+# Ubuntu 24 LTS
+# Last build: ESPHome 2026.1.5
+#
+# RAM:   [==        ]  17.3% (used 56560 bytes from 327680 bytes)
+# Flash: [=======   ]  65.2% (used 1197035 bytes from 1835008 bytes)
+#
+###############################
+
+esphome:
+  name: espbleclient
+  includes:
+    - framework_info.h
+
+esp32:
+  framework:
+    type: esp-idf
+  board: nodemcu-32s
+
+# Enable logging
+logger:
+  level: DEBUG
+
+switch:
+  - platform: restart
+    name: "BLE client restart"
+
+wifi:
+  ssid: "WIFI_NET"
+  password: "WIFI_PASSWD"      
+
+ota:
+  platform: esphome
+  password: ""
+
+# Enable Home Assistant API
+api:
+  encryption:
+    key: SOMEKEY
+
+mdns:
+
+external_components:
+  - source: github://pr#4330
+    components: [internal_temperature]
+    refresh: always
+
+esp32_ble_tracker:
+  scan_parameters:
+    continuous: true
+    active: true
+    interval: 30s
+
+# add mac address of the BLE device, the SensorTag CC2650
+ble_client:
+  - mac_address: B0:91:22:F7:0B:06
+    auto_connect: true
+    id: tag_cc2650
+    on_connect:
+      then:
+        - globals.set:
+            id: connect_status
+            value: '1'
+    on_disconnect:
+      then:
+        - globals.set:
+            id: connect_status
+            value: '0'
+
+interval:
+  - interval: 1min
+    then:
+      - if:
+          condition:
+            lambda: |-
+                return id(connect_status) == 1;
+          then:
+            - ble_client.ble_write:
+                id: tag_cc2650
+                service_uuid: 'f000aa00-0451-4000-b000-000000000000'
+                characteristic_uuid: 'f000aa02-0451-4000-b000-000000000000'
+                value: [0x01]
+
+            - ble_client.ble_write:
+                id: tag_cc2650
+                service_uuid: 'f000aa20-0451-4000-b000-000000000000'
+                characteristic_uuid: 'f000aa22-0451-4000-b000-000000000000'
+                value: [0x01]
+
+            - ble_client.ble_write:
+                id: tag_cc2650
+                service_uuid: 'f000aa40-0451-4000-b000-000000000000'
+                characteristic_uuid: 'f000aa42-0451-4000-b000-000000000000'
+                value: [0x01]
+
+            - ble_client.ble_write:
+                id: tag_cc2650
+                service_uuid: 'f000aa70-0451-4000-b000-000000000000'
+                characteristic_uuid: 'f000aa72-0451-4000-b000-000000000000'
+                value: [0x01]
+
+            - globals.set:
+                id: sensors_enabled
+                value: '1'
+
+sensor:
+  - platform: internal_temperature
+    name: "BLE client Internal Temperature"
+    id: ble_int_temp
+    entity_category: "diagnostic"
+
+  - platform: ble_client
+    ble_client_id: tag_cc2650
+    type: characteristic
+    name: "TI cc2650 Battery Level"
+    service_uuid: '0000180f-0000-1000-8000-00805f9b34fb'
+    characteristic_uuid: '00002a19-0000-1000-8000-00805f9b34fb'
+    icon: 'mdi:battery-bluetooth-variant'
+    unit_of_measurement: '%'
+    update_interval: 120s
+
+  - platform: ble_client
+    ble_client_id: tag_cc2650
+    type: characteristic
+    name: "TI cc2650 Temperature"
+    service_uuid: 'f000aa00-0451-4000-b000-000000000000'
+    characteristic_uuid: 'f000aa01-0451-4000-b000-000000000000'
+    unit_of_measurement: '°C'
+    update_interval: 30s
+    icon: 'mdi:thermometer-bluetooth'
+    accuracy_decimals: 1
+    lambda: |-
+            if (id(sensors_enabled) == 0) {
+                    return NAN;
+            }
+            float sc = 0.03125;
+            uint8_t d0 = x[3];
+            uint8_t d1 = x[2];
+            unsigned int d = d0 << 8 | d1;
+            float t = (d >> 2) * sc;
+            return t;
+
+  - platform: ble_client
+    ble_client_id: tag_cc2650
+    type: characteristic
+    name: "TI cc2650 Humidity"
+    service_uuid: 'f000aa20-0451-4000-b000-000000000000'
+    characteristic_uuid: 'f000aa21-0451-4000-b000-000000000000'
+    unit_of_measurement: '%'
+    update_interval: 30s
+    icon: 'mdi:water-percent'
+    lambda: |-
+            if (id(sensors_enabled) == 0) {
+                    return NAN;
+            }
+            uint8_t h0 = x[3];
+            uint8_t h1 = x[2];
+            uint8_t t0 = x[1];
+            uint8_t t1 = x[0];
+
+            unsigned int h = h0 << 8 | h1;
+            unsigned int t = t0 << 8 | t1;
+
+            h &= ~0x0003; // remove status bits
+            float ho = ((float)h / 65536)*100;
+
+            float to = ((float)(int16_t)t / 65536)*165 - 40;
+
+            return ho;
+
+  - platform: ble_client
+    ble_client_id: tag_cc2650
+    type: characteristic
+    name: "TI cc2650 Pressure"
+    service_uuid: 'f000aa40-0451-4000-b000-000000000000'
+    characteristic_uuid: 'f000aa41-0451-4000-b000-000000000000'
+    unit_of_measurement: 'hPa'
+    update_interval: 30s
+    icon: 'mdi:gauge'
+    lambda: |-
+            if (id(sensors_enabled) == 0) {
+                    return NAN;
+            }
+            uint8_t p0 = x[5];
+            uint8_t p1 = x[4];
+            uint8_t p2 = x[3];
+
+            unsigned int p = p0 << 16 | p1 << 8 | p2;
+
+            float r = (float)p / 100.0f;
+            return r;
+
+  - platform: ble_client
+    ble_client_id: tag_cc2650
+    type: characteristic
+    name: "TI cc2650 Luminance"
+    service_uuid: 'f000aa70-0451-4000-b000-000000000000'
+    characteristic_uuid: 'f000aa71-0451-4000-b000-000000000000'
+    unit_of_measurement: 'Lux'
+    update_interval: 5s
+    icon: 'mdi:octagram-outline'
+    lambda: |-
+            if (id(sensors_enabled) == 0) {
+                    return NAN;
+            }
+            uint8_t l0 = x[1];
+            uint8_t l1 = x[0];
+
+            unsigned int l = l0 << 8 | l1;
+
+            uint16_t e, m;
+
+            m = l & 0x0FFF;
+            e = (l & 0xF000) >> 12;
+
+            /** e on 4 bits stored in a 16 bit unsigned => it can store 2 << (e - 1) with e < 16 */
+            e = (e == 0) ? 1 : 2 << (e - 1);
+
+            float r = (float)m * (0.01 * e);
+            return r;
+
+  - platform: ble_client
+    ble_client_id: tag_cc2650
+    type: rssi
+    id: ble_client_rssi
+    name: "BLE client RSSI sensor"
+    entity_category: "diagnostic"
+    internal: true
+    update_interval: 30s
+
+  - platform: copy 
+    source_id: ble_client_rssi
+    name: "BLE client RSSI"
+    filters:
+      - lambda: return min(max(2 * (x + 100.0), 0.0), 100.0);
+    unit_of_measurement: " %"
+    entity_category: "diagnostic"
+
+  - platform: template
+    name: "BLE client free RAM"
+    entity_category: "diagnostic"
+    unit_of_measurement: 'Kb'
+    lambda: |-
+            return (heap_caps_get_free_size(MALLOC_CAP_DEFAULT)/1024);
+
+  - platform: wifi_signal
+    name: "BLE client WiFi Signal Sensor"
+    update_interval: 30s
+    id: wifi_signal_ble
+    internal : true
+
+  - platform: copy # Reports the WiFi signal strength in %
+    source_id: wifi_signal_ble
+    name: "BLE client WiFi Signal"
+    filters:
+      - lambda: return min(max(2 * (x + 100.0), 0.0), 100.0);
+    unit_of_measurement: " %"
+    entity_category: "diagnostic"
+
+text_sensor:
+  - platform: template
+    name: Description
+    icon: 'mdi:message'
+    entity_category: "diagnostic"
+    lambda: |-
+      return std::string("TI CC 2650 BLE");
+
+  # Framework detection - automatically detects Arduino or ESP-IDF at compile time
+  # Uses framework_info.h which defines FRAMEWORK_NAME based on USE_ARDUINO or USE_ESP_IDF
+  - platform: template
+    name: "Build Framework"
+    icon: 'mdi:code-braces'
+    entity_category: "diagnostic"
+    lambda: |-
+      return get_framework_name();
+
+binary_sensor:
+  - platform: template
+    name: "BLE device connected"
+    icon: 'mdi:bluetooth'
+    entity_category: "diagnostic"
+    id: ti_cc2650_connected
+    lambda: |-
+       return id(connect_status) == 1;
+
+globals:
+   - id: connect_status
+     type: int
+     restore_value: no
+     initial_value: '0'
+
+   - id: sensors_enabled
+     type: int
+     restore_value: no
+     initial_value: '0'
